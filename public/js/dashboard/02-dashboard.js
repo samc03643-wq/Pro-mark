@@ -1717,6 +1717,79 @@ function wireDynamicButtons(){
   showSection('assign');
   window.scrollTo({top:document.getElementById('assign')?.offsetTop||0,behavior:'smooth'});
  });
+ setupClassSubjectManager();
+}
+function setupClassSubjectManager(){
+ const classesBox=$('classes');
+ if(!classesBox)return;
+ if(!$('classSubjectManager')){
+  classesBox.insertAdjacentHTML('afterend',`
+   <div id="classSubjectManager" class="card-subsection" style="display:none">
+    <div class="section-title"><div><h3 id="classSubjectHeading">Class subjects</h3><p class="muted small">Choose the subjects available to this class for the selected academic year.</p></div></div>
+    <label>Academic year<select id="classSubjectYear"></select></label>
+    <div id="classSubjectStatus" class="notice">Select subjects for this class.</div>
+    <div id="classSubjectOptions" class="grid"></div>
+    <div class="actions"><button type="button" class="btn primary" id="saveClassSubjects">Save class subjects</button><button type="button" class="btn secondary" id="cancelClassSubjects">Close</button></div>
+   </div>`);
+ }
+ const manager=$('classSubjectManager');
+ const addButtons=()=>{
+  classesBox.querySelectorAll('.class-card').forEach(card=>{
+   const classButton=card.querySelector('.class-open');
+   if(!classButton||card.querySelector('.class-subjects'))return;
+   const button=document.createElement('button');
+   button.type='button';
+   button.className='btn secondary mini class-subjects';
+   button.dataset.classId=classButton.dataset.classId;
+   button.title='Manage subjects for this class';
+   button.textContent='Subjects';
+   card.appendChild(button);
+  });
+ };
+ addButtons();
+ new MutationObserver(addButtons).observe(classesBox,{childList:true});
+ safeOn('classes','click',async event=>{
+  const button=event.target.closest('.class-subjects');
+  if(!button)return;
+  const yearSelect=$('classSubjectYear');
+  const years=state.years||[];
+  opts(yearSelect,years,year=>year.year_label,'Select academic year…');
+  const preferred=$('asYear')?.value||years[0]?.id||'';
+  if(years.some(year=>String(year.id)===String(preferred)))yearSelect.value=preferred;
+  manager.dataset.classId=button.dataset.classId;
+  const cls=(state.classes||[]).find(item=>String(item.id)===String(button.dataset.classId));
+  $('classSubjectHeading').textContent=`Subjects · ${[cls?.name,cls?.stream].filter(Boolean).join(' ')||'Selected class'}`;
+  manager.style.display='block';
+  await loadClassSubjectOptions();
+  manager.scrollIntoView({behavior:'smooth',block:'nearest'});
+ });
+ safeOn('classSubjectYear','change',loadClassSubjectOptions);
+ safeOn('saveClassSubjects','click',async()=>{
+  const classId=manager.dataset.classId,yearId=$('classSubjectYear')?.value;
+  if(!classId||!yearId)return alert('Select a class and academic year first.');
+  const subjectIds=[...document.querySelectorAll('#classSubjectOptions input[type="checkbox"]:checked')].map(input=>input.value);
+  const save=$('saveClassSubjects'),status=$('classSubjectStatus');
+  save.disabled=true;
+  try{
+   const result=await api(`/api/people/${sid}/classes/${classId}/subjects`,{method:'PUT',body:{academic_year_id:yearId,subject_ids:subjectIds}});
+   status.textContent=`Saved ${result.subject_count} subject(s) for this class and academic year.`;
+   const card=classesBox.querySelector(`.class-subjects[data-class-id="${CSS.escape(classId)}"]`);
+   if(card)card.textContent=`Subjects (${result.subject_count})`;
+  }catch(error){status.textContent=error.message;}
+  finally{save.disabled=false;}
+ });
+ safeOn('cancelClassSubjects','click',()=>{manager.style.display='none';});
+ async function loadClassSubjectOptions(){
+  const classId=manager.dataset.classId,yearId=$('classSubjectYear')?.value,box=$('classSubjectOptions'),status=$('classSubjectStatus');
+  if(!classId||!yearId){box.innerHTML='';status.textContent='Select an academic year.';return;}
+  status.textContent='Loading subjects…';
+  box.innerHTML='';
+  try{
+   const subjects=await api(`/api/people/${sid}/classes/${classId}/subjects?academic_year_id=${encodeURIComponent(yearId)}`);
+   box.innerHTML=subjects.map(subject=>`<label class="item"><input type="checkbox" value="${esc(subject.id)}" ${subject.assigned?'checked':''}> ${esc(subject.name)} <span class="muted small">${esc(subject.code||'')}</span></label>`).join('');
+   status.textContent=subjects.length?'Tick the subjects taught in this class for this academic year.':'Add subjects in Academic Management before assigning them to a class.';
+  }catch(error){status.textContent=`Unable to load subjects: ${error.message}`;}
+ }
 }
 const protectedPdfCache=new Map();
 function clearProtectedPdfCache(){protectedPdfCache.clear();}

@@ -1129,6 +1129,53 @@ router.get('/:schoolId/classes',schoolBoundary,async(req,res)=>{
 router.get('/:schoolId/classes/closed',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN','HEADTEACHER','DEPUTY_HEADTEACHER','SENIOR_TEACHER'),async(req,res)=>{try{res.json((await db.query(`SELECT c.*,lv.name level_name,ss.name section_name,c.closed_at,c.closure_reason
   FROM classes c JOIN school_levels lv ON lv.id=c.school_level_id JOIN school_sections ss ON ss.id=lv.school_section_id
   WHERE c.school_id=$1 AND c.is_active=false ORDER BY c.closed_at DESC NULLS LAST,c.name,c.stream`,[req.params.schoolId])).rows)}catch(e){res.status(500).json({error:'Unable to load closed classes'});}});
+router.get('/:schoolId/classes/:classId/subjects',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN'),async(req,res)=>{
+ const {schoolId:sid,classId}=req.params,yearId=String(req.query.academic_year_id||'');
+ try{
+  if(!yearId)return res.status(400).json({error:'Select an academic year.'});
+  await assertBelongs('classes',classId,sid);
+  await assertBelongs('academic_years',yearId,sid);
+  const result=await db.query(`
+   SELECT s.id,s.code,s.name,s.subject_type,
+     (csa.id IS NOT NULL) AS assigned
+   FROM subjects s
+   LEFT JOIN class_subject_assignments csa
+     ON csa.subject_id=s.id AND csa.school_id=s.school_id
+     AND csa.class_id=$2 AND csa.academic_year_id=$3
+   WHERE s.school_id=$1 AND COALESCE(s.is_active,true)=true
+   ORDER BY s.name,s.code
+  `,[sid,classId,yearId]);
+  res.json(result.rows);
+ }catch(e){res.status(e.status||400).json({error:e.message});}
+});
+router.put('/:schoolId/classes/:classId/subjects',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN'),async(req,res)=>{
+ const {schoolId:sid,classId}=req.params,b=req.body||{},yearId=String(b.academic_year_id||'');
+ const subjectIds=Array.isArray(b.subject_ids)?[...new Set(b.subject_ids.filter(Boolean).map(String))]:null;
+ if(!yearId)return res.status(400).json({error:'Select an academic year.'});
+ if(!subjectIds)return res.status(400).json({error:'Provide the selected subject IDs.'});
+ try{
+  await assertBelongs('classes',classId,sid);
+  await assertBelongs('academic_years',yearId,sid);
+  if(subjectIds.length){
+   const valid=(await db.query(`SELECT id FROM subjects WHERE school_id=$1 AND COALESCE(is_active,true)=true AND id=ANY($2::uuid[])`,[sid,subjectIds])).rows;
+   if(valid.length!==subjectIds.length)return res.status(400).json({error:'One or more selected subjects are inactive or do not belong to this school.'});
+  }
+  const client=await db.pool.connect();
+  try{
+   await client.query('BEGIN');
+   await client.query(`DELETE FROM class_subject_assignments WHERE school_id=$1 AND class_id=$2 AND academic_year_id=$3`,[sid,classId,yearId]);
+   if(subjectIds.length){
+    await client.query(`
+     INSERT INTO class_subject_assignments(school_id,class_id,subject_id,academic_year_id)
+     SELECT $1,$2,subject_id,$4
+     FROM unnest($3::uuid[]) AS selected(subject_id)
+    `,[sid,classId,subjectIds,yearId]);
+   }
+   await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK');throw e}finally{client.release();}
+  res.json({class_id:classId,academic_year_id:yearId,subject_count:subjectIds.length});
+ }catch(e){res.status(e.status||400).json({error:e.message});}
+});
 async function classIdentityExists(schoolId,name,stream,excludeId=null){
  const result=await db.query(`
   SELECT 1 FROM classes

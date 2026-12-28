@@ -158,15 +158,13 @@ router.get('/:schoolId/:yearId/:termId/class/:classId/subjects',schoolBoundary,r
     await assertBelongs('terms',req.params.termId,req.params.schoolId);
     await assertBelongs('classes',req.params.classId,req.params.schoolId);
     const q=await db.query(`
-      SELECT DISTINCT s.id,s.code,s.name
-      FROM teacher_subject_assignments tsa
-      JOIN subjects s ON s.id=tsa.subject_id
-      WHERE tsa.school_id=$1 AND tsa.class_id=$2 AND tsa.academic_year_id=$3
-        AND (tsa.term_id=$4 OR tsa.term_id IS NULL)
-        AND COALESCE(tsa.is_active,true)=true
+      SELECT s.id,s.code,s.name
+      FROM class_subject_assignments csa
+      JOIN subjects s ON s.id=csa.subject_id AND s.school_id=csa.school_id
+      WHERE csa.school_id=$1 AND csa.class_id=$2 AND csa.academic_year_id=$3
         AND COALESCE(s.is_active,true)=true
       ORDER BY s.name,s.code
-    `,[req.params.schoolId,req.params.classId,req.params.yearId,req.params.termId]);
+    `,[req.params.schoolId,req.params.classId,req.params.yearId]);
     res.json(q.rows);
   }catch(e){res.status(e.status||400).json({error:e.message});}
 });
@@ -217,13 +215,12 @@ router.post('/:schoolId/:yearId/:termId/class-bulk',schoolBoundary,roles('SCHOOL
     const classSubjects=[];
     for(const classId of classIds){
       let subjects=(await db.query(`
-        SELECT DISTINCT s.id,s.code,s.name
-        FROM teacher_subject_assignments tsa JOIN subjects s ON s.id=tsa.subject_id
-        WHERE tsa.school_id=$1 AND tsa.class_id=$2 AND tsa.academic_year_id=$3
-          AND (tsa.term_id=$4 OR tsa.term_id IS NULL)
-          AND COALESCE(tsa.is_active,true)=true AND COALESCE(s.is_active,true)=true
+        SELECT s.id,s.code,s.name
+        FROM class_subject_assignments csa JOIN subjects s ON s.id=csa.subject_id AND s.school_id=csa.school_id
+        WHERE csa.school_id=$1 AND csa.class_id=$2 AND csa.academic_year_id=$3
+          AND COALESCE(s.is_active,true)=true
         ORDER BY s.name,s.code
-      `,[sid,classId,req.params.yearId,req.params.termId])).rows;
+      `,[sid,classId,req.params.yearId])).rows;
       if(subjectIds.length)subjects=subjects.filter(s=>subjectIds.includes(s.id));
       if(!subjects.length){
         const cls=(await db.query(`SELECT name,stream FROM classes WHERE id=$1 AND school_id=$2`,[classId,sid])).rows[0];

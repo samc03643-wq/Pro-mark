@@ -45,6 +45,21 @@ test('class create and edit reject case-insensitive duplicate identities',()=>{
  assert.match(source,/classIdentityExists\(sid,name,stream,classId\)/);
 });
 
+test('class subjects are selected per year and drive assessment setup',()=>{
+ const people=fs.readFileSync(path.join(__dirname,'..','backend','routes','people.js'),'utf8');
+ const assessments=fs.readFileSync(path.join(__dirname,'..','backend','routes','assessments.js'),'utf8');
+ const dashboard=fs.readFileSync(path.join(__dirname,'..','public','js','dashboard','02-dashboard.js'),'utf8');
+ const migration=fs.readFileSync(path.join(__dirname,'..','database','tracked','010_class_subject_assignments.sql'),'utf8');
+ assert.match(people,/router\.get\('\/:schoolId\/classes\/:classId\/subjects'/);
+ assert.match(people,/router\.put\('\/:schoolId\/classes\/:classId\/subjects'/);
+ assert.match(people,/DELETE FROM class_subject_assignments WHERE school_id=\$1 AND class_id=\$2 AND academic_year_id=\$3/);
+ assert.match(assessments,/FROM class_subject_assignments csa/);
+ assert.match(dashboard,/Manage subjects/);
+ assert.match(dashboard,/subject_ids:subjectIds/);
+ assert.match(migration,/INSERT INTO class_subject_assignments/);
+ assert.match(migration,/ON CONFLICT\(school_id,class_id,subject_id,academic_year_id\) DO NOTHING/);
+});
+
 test('promotion validates open source and destination classes under row locks',()=>{
  const source=fs.readFileSync(path.join(__dirname,'..','backend','routes','people.js'),'utf8');
  assert.match(source,/srcClass\.is_active===false/);
