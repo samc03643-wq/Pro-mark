@@ -83,6 +83,14 @@ test('exam setup reloads saved assessments and supports maximum-mark proportions
   assert.match(dashboardLogic,/classLabel=\[x\.class_name,x\.stream\]\.filter\(Boolean\)\.join\(' '\)/);
   assert.match(dashboardLogic,/Use maximum-mark proportions/);
   assert.match(dashboardLogic,/Opener \/50 and End Term \/100 gives 33\.33% and 66\.67%/);
+  assert.match(dashboard,/value="33\.33" required/);
+  assert.match(dashboard,/value="66\.67" required/);
+  assert.match(dashboard,/Included weight: 100%/);
+  const addedAssessment=dashboardLogic.slice(dashboardLogic.indexOf('function assessmentDefinitionRow'),dashboardLogic.indexOf('let meritSetupGroups'));
+  assert.match(addedAssessment,/assessment-weight[^>]*value="0"/);
+  assert.doesNotMatch(addedAssessment,/class="assessment-included" type="checkbox" checked/);
+  assert.match(dashboardLogic,/opts\(assessmentClassSelect,classes/);
+  assert.match(dashboardLogic,/await loadAssessmentClassSubjects\(\);\s*if\(openClass/);
 });
 
 test('merit setup shows max marks and per-exam contributions and removes unused assessments',()=>{

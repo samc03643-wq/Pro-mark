@@ -124,6 +124,10 @@ async function refreshAcademicYearRoster(yearId){
  if(request!==academicRosterRequest)return;
  const classId=$('learnerFilterClass')?.value||'',openClass=window._openClassListId||'';
  state.classes=classes;
+ const assessmentClassSelect=$('asClass');
+ const selectedAssessmentClasses=new Set([...((assessmentClassSelect?.selectedOptions)||[])].map(option=>String(option.value)));
+ opts(assessmentClassSelect,classes,item=>`${item.name} ${item.stream||''} · ${item.level_name||''}`);
+ [...(assessmentClassSelect?.options||[])].forEach(option=>{option.selected=selectedAssessmentClasses.has(String(option.value));});
  allLearnersCache=null;state.learners=[];
  if($('learnerCount'))$('learnerCount').textContent=overview.learner_count;
  renderLearnerFilters();
@@ -146,6 +150,7 @@ async function refreshAcademicYearRoster(yearId){
   if(schoolClass)option.textContent=`${schoolClass.name} ${schoolClass.stream||''} · ${schoolClass.learner_count} learners`;
  });
  await loadClassLists();
+ await loadAssessmentClassSubjects();
  if(openClass&&$('classListDetail')?.style.display!=='none')await openClassList(openClass);
 }
 function recoverAcademicPeriodError(yearId,error){
@@ -981,7 +986,7 @@ async function setupClassTeacherWorkspace(){
    if(b.classList.contains('class-teacher-attendance')){await openPM24(13);const c=$('attClass');if(c)c.value=cls;const yel=$('attYear');if(yel)yel.value=y;if(c)c.dispatchEvent(new Event('change'));}
  };
 }
-async function loadClassLists(){const box=$('classListCards');if(!box)return;try{const classes=roleAllowedClasses(state.classes||[]);box.innerHTML=classes.map(c=>`<div class="class-list-tile"><h3>${esc(c.name||'Class')} ${esc(c.stream||'')}</h3><div class="muted small">${esc(c.level_name||'')}</div><div class="class-count">${Number(c.learner_count||0)}</div><div class="muted small">learner(s)</div><div class="actions"><button type="button" class="btn class-list-open" data-class-id="${c.id}">Open List</button><button type="button" class="btn secondary class-list-pdf" data-class-id="${c.id}">Print / Save PDF</button></div></div>`).join('')||'<div class="notice">No active classes have been created yet.</div>';}catch(e){box.innerHTML=`<div class="notice">${esc(e.message)}</div>`;}}
+async function loadClassLists(){const box=$('classListCards');if(!box)return;try{let classes=state.classes||[];if(!classes.length){box.innerHTML='<div class="notice">Loading class lists…</div>';const query=new URLSearchParams();const yearId=$('learnerFilterYear')?.value||state.academicPeriod?.yearId||$('z7YearSelect')?.value;if(yearId)query.set('academic_year_id',yearId);classes=await api(`/api/people/${sid}/classes${query.size?`?${query}`:''}`);state.classes=classes;}classes=roleAllowedClasses(classes);box.innerHTML=classes.map(c=>`<div class="class-list-tile"><h3>${esc(c.name||'Class')} ${esc(c.stream||'')}</h3><div class="muted small">${esc(c.level_name||'')}</div><div class="class-count">${Number(c.learner_count||0)}</div><div class="muted small">learner(s)</div><div class="actions"><button type="button" class="btn class-list-open" data-class-id="${c.id}">Open List</button><button type="button" class="btn secondary class-list-pdf" data-class-id="${c.id}">Print / Save PDF</button></div></div>`).join('')||'<div class="notice">No active classes have been created yet.</div>';}catch(e){box.innerHTML=`<div class="notice" role="alert">Unable to retrieve class lists: ${esc(e.message)}</div>`;}}
 async function openClassList(classId){window._openClassListId=classId;const c=(state.classes||[]).find(x=>String(x.id)===String(classId));if(!c)return;const detail=$('classListDetail');$('classListTitle').textContent=`${c.name||'Class'} ${c.stream||''} · Learner Register · A–Z by learner name`;detail.style.display='block';$('classListCards').style.display='none';try{const nameKey=x=>`${x.first_name||''} ${x.middle_name||''} ${x.last_name||''}`.trim().toLocaleLowerCase();const all=(state.learners||[]).filter(x=>String(x.class_id)===String(classId));
  // FIX: report-card/merit generation silently excludes any learner whose
  // is_active flag is false (there is no UI to set this — it only ever comes
@@ -1043,7 +1048,7 @@ let classListRosterRequest=0;
 openClassList=async classId=>{
  const request=++classListRosterRequest;
  const query=new URLSearchParams({class_id:String(classId)});
- const yearId=$('learnerFilterYear')?.value||state.academicPeriod?.yearId;
+ const yearId=$('learnerFilterYear')?.value||state.academicPeriod?.yearId||$('z7YearSelect')?.value;
  if(yearId)query.set('academic_year_id',yearId);
  try{
   const learners=await api(`/api/people/${sid}/learners?${query}`);
@@ -1443,7 +1448,7 @@ async function loadConfiguredAssessments(){
  if(classIds.length===1)await loadMeritConfiguration(y,t,classIds[0]);else $('meritUnifiedMount').innerHTML='<div class="notice">Select exactly one class to edit its overall merit configuration. Multi-class assessment setup remains available above.</div>';
  }catch(e){box.innerHTML=`<div class="notice">Unable to load configured assessments: ${esc(e.message)}</div>`;}
 }
-function assessmentDefinitionRow(kind='MAIN',name=''){const tr=document.createElement('tr');tr.className='assessment-definition';const suggestedMax=String(name).trim().toUpperCase()==='OPENER'?50:100;tr.innerHTML=`<td><select class="assessment-kind"><option value="MAIN">Main exam</option><option value="CAT">CAT</option></select></td><td><input class="assessment-name" maxlength="60" required></td><td><input class="assessment-max" type="number" min="0.01" step="0.01" value="${suggestedMax}" required></td><td><input class="assessment-weight" type="number" min="0" max="100" step="0.01" value="0" required></td><td><input class="assessment-included" type="checkbox" checked aria-label="Include this assessment in the final result"></td><td><input class="assessment-enabled" type="checkbox" checked aria-label="Enable marks for this assessment now"></td><td><button class="btn danger mini remove-assessment-definition" type="button">Remove</button></td>`;tr.querySelector('.assessment-kind').value=kind;tr.querySelector('.assessment-name').value=name;return tr;}
+function assessmentDefinitionRow(kind='MAIN',name=''){const tr=document.createElement('tr');tr.className='assessment-definition';const suggestedMax=String(name).trim().toUpperCase()==='OPENER'?50:100;tr.innerHTML=`<td><select class="assessment-kind"><option value="MAIN">Main exam</option><option value="CAT">CAT</option></select></td><td><input class="assessment-name" maxlength="60" required></td><td><input class="assessment-max" type="number" min="0.01" step="0.01" value="${suggestedMax}" required></td><td><input class="assessment-weight" type="number" min="0" max="100" step="0.01" value="0" required></td><td><input class="assessment-included" type="checkbox" aria-label="Include this assessment in the final result"></td><td><input class="assessment-enabled" type="checkbox" checked aria-label="Enable marks for this assessment now"></td><td><button class="btn danger mini remove-assessment-definition" type="button">Remove</button></td>`;tr.querySelector('.assessment-kind').value=kind;tr.querySelector('.assessment-name').value=name;return tr;}
 let meritSetupGroups=[];
 async function loadMeritConfiguration(yearId,termId,classId){
  const box=$('meritUnifiedMount');if(!box)return;

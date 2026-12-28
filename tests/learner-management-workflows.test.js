@@ -186,6 +186,15 @@ test('Class Lists add action opens learner enrollment and keeps the selected cla
  assert.match(dashboard,/classTeacherAddBox[\s\S]{0,160}box\.style\.display='block'/);
 });
 
+test('Class Lists retries a missing class load and reports retrieval failures',()=>{
+ const dashboard=fs.readFileSync(path.join(__dirname,'..','public','js','dashboard','02-dashboard.js'),'utf8');
+ const loadClassLists=dashboard.slice(dashboard.indexOf('async function loadClassLists'),dashboard.indexOf('async function openClassList'));
+ assert.match(loadClassLists,/if\(!classes\.length\)[\s\S]*api\(`\/api\/people\/\$\{sid\}\/classes/);
+ assert.match(loadClassLists,/state\.academicPeriod\?\.yearId\|\|\$\('z7YearSelect'\)\?\.value/);
+ assert.match(loadClassLists,/Unable to retrieve class lists:/);
+ assert.match(dashboard,/state\.academicPeriod\?\.yearId\|\|\$\('z7YearSelect'\)\?\.value/);
+});
+
 test('Admissions navigation restores the shared learner form and successful enrollment keeps Admissions open',()=>{
  const dashboard=fs.readFileSync(path.join(__dirname,'..','public','js','dashboard','02-dashboard.js'),'utf8');
  assert.match(dashboard,/target!=='zelimuAdmissionsWorkspaceV2'\)restoreLearnerFormToPeople\(\)/);
