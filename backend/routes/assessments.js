@@ -249,7 +249,7 @@ router.post('/:schoolId/:yearId/:termId/class-bulk',schoolBoundary,roles('SCHOOL
                 school_id,academic_year_id,term_id,name,assessment_type,max_mark,weight,
                 include_in_final,combine_group,assessment_order,status,class_id,subject_id,
                 cat_enabled,final_conversion_weight
-              ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+              ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
               RETURNING *`,
             [sid,req.params.yearId,req.params.termId,definition.name,definition.type,definition.max,
              definition.weight,definition.include,definition.kind==='CAT'?'CATS':null,definition.order,definition.status,

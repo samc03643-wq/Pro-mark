@@ -1659,7 +1659,65 @@ safeOn('openResultsPublishing','click',()=>showSection('publishResults'));
 safeOn('returnToMarkControl','click',()=>showSection('markControl'));
 safeOn('openConfigurableMerit','click',()=>{if(typeof window.zelimuOpenAssessmentModule==='function')window.zelimuOpenAssessmentModule('analytics');else showSection('analytics');document.querySelector('#analytics [data-za-tool="merit"]')?.click();});
 safeOn('openMeritAnalyticsFromSetup','click',()=>{if(typeof window.zelimuOpenAssessmentModule==='function')window.zelimuOpenAssessmentModule('analytics');else showSection('analytics');document.querySelector('#analytics [data-za-tool="merit"]')?.click();});
-function wireDynamicButtons(){safeOn('peopleOpenClassLists','click',()=>showSection('classLists'));safeOn('peopleOpenAssignments','click',()=>showSection('assign'));safeOn('loadResults','click',loadResults);safeOn('generateMerit','click',generateMerit);safeOn('meritPdf','click',()=>{const y=$('mYear').value,t=$('mTerm').value,c=$('mClass').value,a=$('mAssessment')?.value;if(!y||!t||!c)return alert('Select academic year, term and class first.');const qs=new URLSearchParams({academic_year_id:y,term_id:t,class_id:c});if(a)qs.set('assessment_id',a);openProtectedPdf(`/api/merit/${sid}/pdf?${qs.toString()}`).catch(e=>alert(e.message));});safeOn('profileClose','click',()=>{$('profileModal').classList.remove('open');$('profileModal').setAttribute('aria-hidden','true');});safeOn('classes','click',async e=>{const b=e.target.closest('.class-open,.class-delete');if(!b)return;const id=b.dataset.classId;if(b.classList.contains('class-open')){showSection('people');if($('learnerFilterClass')){$('learnerFilterClass').value=id;renderLearners();}}else{if(!confirm(`Remove class ${b.dataset.className||''}?`))return;try{await api(`/api/people/${sid}/classes/${id}`,{method:'DELETE'});await load();}catch(x){alert(x.message);}}});safeOn('teachers','click',e=>{const b=e.target.closest('[data-teacher-id]');if(!b)return;const id=b.dataset.teacherId;const t=state.teachers.find(x=>String(x.id)===String(id));if(!t)return;['aTeacher','ctTeacher','accountTeacher','leadershipTeacher'].forEach(k=>{const el=$(k);if(el){el.value=id;el.dispatchEvent(new Event('change',{bubbles:true}));}});showSection('assign');$('assignmentTeacherFilter').value=id;renderAssignments();$('assignmentSummary').textContent=`Teacher selected: ${t.first_name||''} ${t.last_name||''}. Assignment, class-teacher and account controls are ready below.`;window.scrollTo({top:document.getElementById('assign')?.offsetTop||0,behavior:'smooth'});});safeOn('classTeachers','click',e=>{const b=e.target.closest('.class-teacher-select');if(!b)return;const t=b.dataset.teacherId,c=b.dataset.classId;if($('ctTeacher'))$('ctTeacher').value=t;if($('ctClass'))$('ctClass').value=c;showSection('assign');window.scrollTo({top:document.getElementById('assign')?.offsetTop||0,behavior:'smooth'});});}
+function wireDynamicButtons(){
+ safeOn('peopleOpenClassLists','click',()=>showSection('classLists'));
+ safeOn('peopleOpenAssignments','click',()=>showSection('assign'));
+ safeOn('loadResults','click',loadResults);
+ safeOn('generateMerit','click',generateMerit);
+ safeOn('meritPdf','click',()=>{
+  const y=$('mYear').value,t=$('mTerm').value,c=$('mClass').value,a=$('mAssessment')?.value;
+  if(!y||!t||!c)return alert('Select academic year, term and class first.');
+  const qs=new URLSearchParams({academic_year_id:y,term_id:t,class_id:c});
+  if(a)qs.set('assessment_id',a);
+  openProtectedPdf(`/api/merit/${sid}/pdf?${qs.toString()}`).catch(e=>alert(e.message));
+ });
+ safeOn('profileClose','click',()=>{
+  $('profileModal').classList.remove('open');
+  $('profileModal').setAttribute('aria-hidden','true');
+ });
+ safeOn('classes','click',async e=>{
+  const b=e.target.closest('.class-open,.class-delete');
+  if(!b)return;
+  const id=b.dataset.classId;
+  if(b.classList.contains('class-open')){
+   showSection('people');
+   if($('learnerFilterClass')){$('learnerFilterClass').value=id;renderLearners();}
+   return;
+  }
+  const className=b.dataset.className||'';
+  if(!confirm(`Close/archive class ${className}? Historical records will be retained.`))return;
+  const reason=prompt('Enter a reason for closing/archiving this class:')?.trim();
+  if(!reason)return;
+  try{
+   await api(`/api/people/${sid}/classes/${id}`,{method:'DELETE',body:{reason}});
+   await load();
+  }catch(x){alert(x.message);}
+ });
+ safeOn('teachers','click',e=>{
+  const b=e.target.closest('[data-teacher-id]');
+  if(!b)return;
+  const id=b.dataset.teacherId,t=state.teachers.find(x=>String(x.id)===String(id));
+  if(!t)return;
+  ['aTeacher','ctTeacher','accountTeacher','leadershipTeacher'].forEach(k=>{
+   const el=$(k);
+   if(el){el.value=id;el.dispatchEvent(new Event('change',{bubbles:true}));}
+  });
+  showSection('assign');
+  $('assignmentTeacherFilter').value=id;
+  renderAssignments();
+  $('assignmentSummary').textContent=`Teacher selected: ${t.first_name||''} ${t.last_name||''}. Assignment, class-teacher and account controls are ready below.`;
+  window.scrollTo({top:document.getElementById('assign')?.offsetTop||0,behavior:'smooth'});
+ });
+ safeOn('classTeachers','click',e=>{
+  const b=e.target.closest('.class-teacher-select');
+  if(!b)return;
+  const t=b.dataset.teacherId,c=b.dataset.classId;
+  if($('ctTeacher'))$('ctTeacher').value=t;
+  if($('ctClass'))$('ctClass').value=c;
+  showSection('assign');
+  window.scrollTo({top:document.getElementById('assign')?.offsetTop||0,behavior:'smooth'});
+ });
+}
 const protectedPdfCache=new Map();
 function clearProtectedPdfCache(){protectedPdfCache.clear();}
 window.clearProtectedPdfCache=clearProtectedPdfCache;

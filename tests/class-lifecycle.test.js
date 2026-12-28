@@ -30,6 +30,21 @@ test('dashboard labels the destructive control as close or archive',()=>{
  assert.match(source,/A closure reason is required/);
 });
 
+test('dashboard class removal submits the required archive reason',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'..','public','js','dashboard','02-dashboard.js'),'utf8');
+ assert.match(source,/Enter a reason for closing\/archiving this class/);
+ assert.match(source,/method:'DELETE',body:\{reason\}/);
+});
+
+test('class create and edit reject case-insensitive duplicate identities',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'..','backend','routes','people.js'),'utf8');
+ assert.match(source,/async function classIdentityExists/);
+ assert.match(source,/lower\(btrim\(name\)\)=lower\(btrim\(\$2\)\)/);
+ assert.match(source,/lower\(btrim\(COALESCE\(stream,''\)\)\)=lower\(btrim\(COALESCE\(\$3,''\)\)\)/);
+ assert.equal((source.match(/classIdentityExists\(sid,name,stream/g)||[]).length,2);
+ assert.match(source,/classIdentityExists\(sid,name,stream,classId\)/);
+});
+
 test('promotion validates open source and destination classes under row locks',()=>{
  const source=fs.readFileSync(path.join(__dirname,'..','backend','routes','people.js'),'utf8');
  assert.match(source,/srcClass\.is_active===false/);

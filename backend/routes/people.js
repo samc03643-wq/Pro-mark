@@ -1129,9 +1129,43 @@ router.get('/:schoolId/classes',schoolBoundary,async(req,res)=>{
 router.get('/:schoolId/classes/closed',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN','HEADTEACHER','DEPUTY_HEADTEACHER','SENIOR_TEACHER'),async(req,res)=>{try{res.json((await db.query(`SELECT c.*,lv.name level_name,ss.name section_name,c.closed_at,c.closure_reason
   FROM classes c JOIN school_levels lv ON lv.id=c.school_level_id JOIN school_sections ss ON ss.id=lv.school_section_id
   WHERE c.school_id=$1 AND c.is_active=false ORDER BY c.closed_at DESC NULLS LAST,c.name,c.stream`,[req.params.schoolId])).rows)}catch(e){res.status(500).json({error:'Unable to load closed classes'});}});
-router.post('/:schoolId/classes',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN'),async(req,res)=>{const b=req.body;try{await assertBelongs('school_levels',b.school_level_id,req.params.schoolId);if(!clean(b.name))return res.status(400).json({error:'Class name is required'});const q=await db.query(`INSERT INTO classes(school_id,school_level_id,name,stream) VALUES($1,$2,$3,$4) RETURNING *`,[req.params.schoolId,b.school_level_id,clean(b.name),clean(b.stream)]);res.status(201).json(q.rows[0]);}catch(e){res.status(e.status||400).json({error:e.code==='23505'?'That class and stream already exist.':e.message});}});
+async function classIdentityExists(schoolId,name,stream,excludeId=null){
+ const result=await db.query(`
+  SELECT 1 FROM classes
+  WHERE school_id=$1
+    AND lower(btrim(name))=lower(btrim($2))
+    AND lower(btrim(COALESCE(stream,'')))=lower(btrim(COALESCE($3,'')))
+    AND COALESCE(is_active,true)=true
+    AND ($4::uuid IS NULL OR id<>$4)
+  LIMIT 1
+ `,[schoolId,name,stream,excludeId]);
+ return result.rowCount>0;
+}
+router.post('/:schoolId/classes',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN'),async(req,res)=>{
+ const b=req.body||{},sid=req.params.schoolId,name=clean(b.name),stream=clean(b.stream);
+ try{
+  await assertBelongs('school_levels',b.school_level_id,sid);
+  if(!name)return res.status(400).json({error:'Class name is required'});
+  if(await classIdentityExists(sid,name,stream))
+   return res.status(409).json({error:'A class with this name and stream already exists.'});
+  const q=await db.query(`INSERT INTO classes(school_id,school_level_id,name,stream) VALUES($1,$2,$3,$4) RETURNING *`,[sid,b.school_level_id,name,stream]);
+  res.status(201).json(q.rows[0]);
+ }catch(e){res.status(e.status||400).json({error:e.code==='23505'?'That class and stream already exist.':e.message});}
+});
 // Remove an incorrectly-created class safely. A class with historical/current data is archived instead of hard-deleted.
-router.patch('/:schoolId/classes/:classId',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN'),async(req,res)=>{const b=req.body||{},sid=req.params.schoolId;try{await assertBelongs('classes',req.params.classId,sid);const name=clean(b.name),stream=clean(b.stream);if(!name)return res.status(400).json({error:'Class name is required'});if(b.school_level_id)await assertBelongs('school_levels',b.school_level_id,sid);const q=await db.query(`UPDATE classes SET name=$3,stream=$4,school_level_id=COALESCE($5,school_level_id) WHERE id=$1 AND school_id=$2 RETURNING *`,[req.params.classId,sid,name,stream||null,b.school_level_id||null]);if(!q.rows[0])return res.status(404).json({error:'Class not found'});res.json(q.rows[0]);}catch(e){res.status(e.status||400).json({error:e.code==='23505'?'That class and stream already exist.':e.message});}});
+router.patch('/:schoolId/classes/:classId',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN'),async(req,res)=>{
+ const b=req.body||{},sid=req.params.schoolId,classId=req.params.classId,name=clean(b.name),stream=clean(b.stream);
+ try{
+  await assertBelongs('classes',classId,sid);
+  if(!name)return res.status(400).json({error:'Class name is required'});
+  if(b.school_level_id)await assertBelongs('school_levels',b.school_level_id,sid);
+  if(await classIdentityExists(sid,name,stream,classId))
+   return res.status(409).json({error:'A class with this name and stream already exists.'});
+  const q=await db.query(`UPDATE classes SET name=$3,stream=$4,school_level_id=COALESCE($5,school_level_id) WHERE id=$1 AND school_id=$2 RETURNING *`,[classId,sid,name,stream||null,b.school_level_id||null]);
+  if(!q.rows[0])return res.status(404).json({error:'Class not found'});
+  res.json(q.rows[0]);
+ }catch(e){res.status(e.status||400).json({error:e.code==='23505'?'That class and stream already exist.':e.message});}
+});
 
 async function closeClassSafely(req,res,explicitReason){
  const sid=req.params.schoolId,classId=req.params.classId,b=req.body||{},c=await db.pool.connect();

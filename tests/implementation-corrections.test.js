@@ -9,6 +9,9 @@ test('bulk assessment creation saves and validates configured weights',()=>{
  const dashboard=fs.readFileSync(path.join(__dirname,'..','public','js','dashboard','02-dashboard.js'),'utf8');
  assert.match(route,/definition\.weight/);
  assert.match(route,/Included assessment weights must total exactly 100%/);
+ const insert=route.match(/INSERT INTO assessments\(\s*school_id,academic_year_id,term_id,name,assessment_type,max_mark,weight,\s*include_in_final,combine_group,assessment_order,status,class_id,subject_id,\s*cat_enabled,final_conversion_weight\s*\)\s*VALUES\(([^)]+)\)/);
+ assert.ok(insert,'Bulk assessment insert missing');
+ assert.equal((insert[1].match(/\$\d+/g)||[]).length,15,'Bulk assessment insert must supply every target column');
  assert.match(dashboard,/assessment-weight/);
  assert.match(dashboard,/Included weight:/);
 });
