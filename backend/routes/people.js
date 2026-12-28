@@ -1113,7 +1113,17 @@ router.get('/:schoolId/classes',schoolBoundary,async(req,res)=>{
   const learnerCount=yearId
    ?`(SELECT count(DISTINCT e.learner_id) FROM learner_enrollments e JOIN learners l ON l.id=e.learner_id AND l.school_id=e.school_id WHERE e.school_id=c.school_id AND e.academic_year_id=$2 AND e.class_id=c.id AND COALESCE(e.status,'ACTIVE') IN ('ACTIVE','COMPLETED') AND COALESCE(l.is_active,true)=true)`
    :`(SELECT count(*) FROM learners l WHERE l.class_id=c.id AND l.is_active)`;
-  res.json((await db.query(`SELECT c.*,lv.name level_name,ss.name section_name,${learnerCount} learner_count FROM classes c JOIN school_levels lv ON lv.id=c.school_level_id JOIN school_sections ss ON ss.id=lv.school_section_id WHERE c.school_id=$1 AND c.is_active=true ORDER BY ss.sort_order,lv.sort_order,c.name,c.stream`,yearId?[sid,yearId]:[sid])).rows);
+  res.json((await db.query(`SELECT c.*,lv.name level_name,ss.name section_name,${learnerCount} learner_count
+    FROM classes c JOIN school_levels lv ON lv.id=c.school_level_id
+    JOIN school_sections ss ON ss.id=lv.school_section_id
+    WHERE c.school_id=$1 AND (
+      c.is_active=true OR ($2::uuid IS NOT NULL AND EXISTS (
+        SELECT 1 FROM learner_enrollments historical
+        WHERE historical.school_id=c.school_id AND historical.class_id=c.id
+          AND historical.academic_year_id=$2
+      ))
+    )
+    ORDER BY ss.sort_order,lv.sort_order,c.name,c.stream`,[sid,yearId||null])).rows);
  }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Unable to load classes'});}
 });
 router.get('/:schoolId/classes/closed',schoolBoundary,roles('SCHOOL_ADMIN','ADMIN','HEADTEACHER','DEPUTY_HEADTEACHER','SENIOR_TEACHER'),async(req,res)=>{try{res.json((await db.query(`SELECT c.*,lv.name level_name,ss.name section_name,c.closed_at,c.closure_reason

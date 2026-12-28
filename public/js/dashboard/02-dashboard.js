@@ -16,7 +16,7 @@ const api=async(url,opt={})=>{
   }catch(e){
    lastError=e;
    r=undefined;raw=undefined;
-   if((e.name==='AbortError'||e.name==='TimeoutError')&&(opt.signal||attempt>0))break;
+   if(e.name==='AbortError'||e.name==='TimeoutError')break;
    if(attempt<1)await new Promise(resolve=>setTimeout(resolve,250));
   }
  }

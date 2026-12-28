@@ -54,17 +54,17 @@ router.get('/:schoolId/dashboard-overview',schoolBoundary,roles(...FINANCE_READ)
       GREATEST(COALESCE(received.ledger_credits,0)-COALESCE(charged.total,0),0) prepaid_credit,
       overdue.count overdue_charges
     FROM (SELECT COALESCE((SELECT sum(amount) FROM school_fee_charges WHERE school_id=$1 AND voided_at IS NULL
-        AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3)),0)
+        AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL)),0)
         +COALESCE((SELECT sum(amount) FROM school_finance_adjustments WHERE school_id=$1 AND status='APPROVED' AND direction='DEBIT'
-        AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3)),0) total) charged
+        AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL)),0) total) charged
     CROSS JOIN (SELECT COALESCE(sum(p.amount),0) total,
         COALESCE(sum(p.amount),0)
         +COALESCE((SELECT sum(amount) FROM school_finance_adjustments WHERE school_id=$1 AND status='APPROVED' AND direction='CREDIT'
-          AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3)),0) ledger_credits,
+          AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL)),0) ledger_credits,
         sum(p.amount) FILTER (WHERE p.payment_date=CURRENT_DATE) collected_today,
         sum(p.amount) FILTER (WHERE date_trunc('month',p.payment_date)=date_trunc('month',CURRENT_DATE)) collected_this_month
       FROM school_fee_payments p WHERE p.school_id=$1 AND p.status='CONFIRMED'
-        AND ($2::uuid IS NULL OR p.academic_year_id=$2) AND ($3::uuid IS NULL OR p.term_id=$3)
+        AND ($2::uuid IS NULL OR p.academic_year_id=$2) AND ($3::uuid IS NULL OR p.term_id=$3 OR p.term_id IS NULL)
         AND NOT EXISTS(SELECT 1 FROM school_fee_payment_reversals r WHERE r.school_id=p.school_id AND r.payment_id=p.id)) received
     CROSS JOIN (
       WITH due_charges AS (
@@ -72,7 +72,7 @@ router.get('/:schoolId/dashboard-overview',schoolBoundary,roles(...FINANCE_READ)
         FROM school_fee_charges ch
         WHERE ch.school_id=$1 AND ch.voided_at IS NULL AND ch.due_on<CURRENT_DATE
           AND ($2::uuid IS NULL OR ch.academic_year_id=$2)
-          AND ($3::uuid IS NULL OR ch.term_id=$3)
+          AND ($3::uuid IS NULL OR ch.term_id=$3 OR ch.term_id IS NULL)
       ), paid AS (
         SELECT a.charge_id,sum(a.amount) allocated
         FROM due_charges ch
@@ -90,7 +90,7 @@ router.get('/:schoolId/dashboard-overview',schoolBoundary,roles(...FINANCE_READ)
       WHERE school_id=$1
         AND status='CONFIRMED'
         AND NOT EXISTS(SELECT 1 FROM school_fee_payment_reversals r WHERE r.school_id=school_fee_payments.school_id AND r.payment_id=school_fee_payments.id)
-        AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3)
+        AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL)
       ORDER BY payment_date DESC,created_at DESC LIMIT 100`,[sid,y,t])
   ]);
   res.json({summary:summary.rows[0],payments:payments.rows});

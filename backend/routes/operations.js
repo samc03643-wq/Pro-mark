@@ -10,51 +10,93 @@ router.get('/:schoolId/overview',schoolBoundary,async(req,res)=>{
     const sid=req.params.schoolId,y=req.query.academic_year_id||null,t=req.query.term_id||null;
     if(y)await assertBelongs('academic_years',y,sid);
     if(t)await assertBelongs('terms',t,sid);
-    const learnerCount=y
-      ?db.query(`SELECT
-        (count(DISTINCT e.learner_id) FILTER (
-          WHERE upper(COALESCE(e.status,'ACTIVE')) IN ('ACTIVE','COMPLETED')
-            AND COALESCE(l.is_active,true)=true
-        ))::int n,
-        count(DISTINCT e.learner_id)::int enrollment_records
-        FROM learner_enrollments e
-        JOIN learners l ON l.id=e.learner_id AND l.school_id=e.school_id
-        WHERE e.school_id=$1 AND e.academic_year_id=$2`,[sid,y])
-      :db.query(`SELECT count(*)::int n,NULL::int enrollment_records FROM learners WHERE school_id=$1 AND is_active`,[sid]);
-    const teacherCount=y
-      ?db.query(`SELECT count(DISTINCT t.id)::int n FROM teachers t
-        WHERE t.school_id=$1 AND COALESCE(t.is_active,true)=true
-          AND (
-            EXISTS (
-              SELECT 1 FROM teacher_subject_assignments tsa
-              WHERE tsa.school_id=t.school_id AND tsa.teacher_id=t.id
-                AND tsa.academic_year_id=$2
-                AND ($3::uuid IS NULL OR tsa.term_id=$3)
-                AND COALESCE(tsa.is_active,true)=true
-            )
-            OR EXISTS (
-              SELECT 1 FROM class_teacher_assignments cta
-              WHERE cta.school_id=t.school_id AND cta.teacher_id=t.id
-                AND cta.academic_year_id=$2
-                AND ($3::uuid IS NULL OR cta.term_id=$3)
-                AND COALESCE(cta.is_active,true)=true
-            )
-          )`,[sid,y,t])
-      :db.query(`SELECT count(*)::int n FROM teachers WHERE school_id=$1 AND is_active`,[sid]);
-    const [attendance,discipline,inventory,timetable,audit,parents,comms,assess,marks,learners,teachers]=await Promise.all([
-      db.query(`SELECT count(*)::int total,count(*) FILTER(WHERE status='PRESENT')::int present,count(*) FILTER(WHERE status='ABSENT')::int absent,count(*) FILTER(WHERE status='LATE')::int late FROM attendance_records WHERE school_id=$1 AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3)`,[sid,y,t]),
-      db.query(`SELECT count(*)::int total,count(*) FILTER(WHERE status='OPEN')::int open,count(*) FILTER(WHERE severity IN ('HIGH','CRITICAL'))::int serious FROM discipline_cases WHERE school_id=$1`,[sid]),
-      db.query(`SELECT count(*)::int items,COALESCE(sum(quantity),0)::numeric quantity,COALESCE(sum(quantity*unit_cost),0)::numeric value FROM inventory_items WHERE school_id=$1 AND is_active`,[sid]),
-      db.query(`SELECT count(*)::int entries FROM timetable_entries WHERE school_id=$1 AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3)`,[sid,y,t]),
-      db.query(`SELECT count(*)::int events FROM audit_log WHERE school_id=$1 AND created_at>=now()-interval '30 days'`,[sid]),
-      db.query(`SELECT count(*)::int guardians,count(*) FILTER(WHERE sms_enabled AND communication_consent)::int sms_ready FROM parent_guardians WHERE school_id=$1 AND is_active`,[sid]),
-      db.query(`SELECT count(*)::int total,count(*) FILTER(WHERE status='SENT')::int sent,count(*) FILTER(WHERE status='FAILED')::int failed FROM communication_messages WHERE school_id=$1`,[sid]),
-      db.query(`SELECT count(*)::int total,count(*) FILTER(WHERE status='OPEN')::int open FROM assessments WHERE school_id=$1 AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3)`,[sid,y,t]),
-      db.query(`SELECT count(*)::int entries FROM marks WHERE school_id=$1 AND ($2::uuid IS NULL OR academic_year_id=$2) AND ($3::uuid IS NULL OR term_id=$3) AND mark IS NOT NULL`,[sid,y,t]),
-      learnerCount,
-      teacherCount
-    ]);
-    res.json({attendance:attendance.rows[0],discipline:discipline.rows[0],inventory:inventory.rows[0],timetable:timetable.rows[0],audit:audit.rows[0],parents:parents.rows[0],communications:comms.rows[0],assessments:assess.rows[0],marks:marks.rows[0],learners:learners.rows[0].n,learner_enrollment_records:learners.rows[0].enrollment_records,teachers:teachers.rows[0].n});
+    const result=await db.query(`WITH
+      attendance AS (
+        SELECT count(*)::int total,count(*) FILTER(WHERE status='PRESENT')::int present,
+          count(*) FILTER(WHERE status='ABSENT')::int absent,count(*) FILTER(WHERE status='LATE')::int late
+        FROM attendance_records WHERE school_id=$1 AND ($2::uuid IS NULL OR academic_year_id=$2)
+          AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL)
+      ),
+      discipline AS (
+        SELECT count(*)::int total,count(*) FILTER(WHERE status='OPEN')::int open,
+          count(*) FILTER(WHERE severity IN ('HIGH','CRITICAL'))::int serious
+        FROM discipline_cases WHERE school_id=$1
+      ),
+      inventory AS (
+        SELECT count(*)::int items,COALESCE(sum(quantity),0)::numeric quantity,
+          COALESCE(sum(quantity*unit_cost),0)::numeric value
+        FROM inventory_items WHERE school_id=$1 AND is_active
+      ),
+      timetable AS (
+        SELECT count(*)::int entries FROM timetable_entries WHERE school_id=$1
+          AND ($2::uuid IS NULL OR academic_year_id=$2)
+          AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL)
+      ),
+      audit AS (
+        SELECT count(*)::int events FROM audit_log
+        WHERE school_id=$1 AND created_at>=now()-interval '30 days'
+      ),
+      parents AS (
+        SELECT count(*)::int guardians,
+          count(*) FILTER(WHERE sms_enabled AND communication_consent)::int sms_ready
+        FROM parent_guardians WHERE school_id=$1 AND is_active
+      ),
+      communications AS (
+        SELECT count(*)::int total,count(*) FILTER(WHERE status='SENT')::int sent,
+          count(*) FILTER(WHERE status='FAILED')::int failed
+        FROM communication_messages WHERE school_id=$1
+      ),
+      assessment_stats AS (
+        SELECT count(*)::int total,count(*) FILTER(WHERE status='OPEN')::int open
+        FROM assessments WHERE school_id=$1 AND ($2::uuid IS NULL OR academic_year_id=$2)
+          AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL)
+      ),
+      mark_stats AS (
+        SELECT count(*)::int entries FROM marks WHERE school_id=$1
+          AND ($2::uuid IS NULL OR academic_year_id=$2)
+          AND ($3::uuid IS NULL OR term_id=$3 OR term_id IS NULL) AND mark IS NOT NULL
+      ),
+      learner_stats AS (
+        SELECT CASE WHEN $2::uuid IS NULL THEN
+            (SELECT count(*)::int FROM learners WHERE school_id=$1 AND COALESCE(is_active,true)=true)
+          ELSE (SELECT count(DISTINCT e.learner_id) FILTER (
+              WHERE upper(COALESCE(e.status,'ACTIVE')) IN ('ACTIVE','COMPLETED')
+                AND COALESCE(l.is_active,true)=true
+            )::int
+            FROM learner_enrollments e
+            JOIN learners l ON l.id=e.learner_id AND l.school_id=e.school_id
+            WHERE e.school_id=$1 AND e.academic_year_id=$2)
+          END n,
+          CASE WHEN $2::uuid IS NULL THEN NULL::int ELSE
+            (SELECT count(DISTINCT e.learner_id)::int
+             FROM learner_enrollments e
+             WHERE e.school_id=$1 AND e.academic_year_id=$2)
+          END enrollment_records
+      ),
+      teacher_stats AS (
+        SELECT count(*)::int n FROM teachers
+        WHERE school_id=$1 AND COALESCE(is_active,true)=true
+      )
+      SELECT jsonb_build_object('total',attendance.total,'present',attendance.present,
+          'absent',attendance.absent,'late',attendance.late) attendance,
+        jsonb_build_object('total',discipline.total,'open',discipline.open,
+          'serious',discipline.serious) discipline,
+        jsonb_build_object('items',inventory.items,'quantity',inventory.quantity,
+          'value',inventory.value) inventory,
+        jsonb_build_object('entries',timetable.entries) timetable,
+        jsonb_build_object('events',audit.events) audit,
+        jsonb_build_object('guardians',parents.guardians,'sms_ready',parents.sms_ready) parents,
+        jsonb_build_object('total',communications.total,'sent',communications.sent,
+          'failed',communications.failed) communications,
+        jsonb_build_object('total',assessment_stats.total,'open',assessment_stats.open) assessments,
+        jsonb_build_object('entries',mark_stats.entries) marks,
+        learner_stats.n learners,learner_stats.enrollment_records learner_enrollment_records,
+        teacher_stats.n teachers
+      FROM attendance CROSS JOIN discipline CROSS JOIN inventory CROSS JOIN timetable
+        CROSS JOIN audit CROSS JOIN parents CROSS JOIN communications CROSS JOIN assessment_stats
+        CROSS JOIN mark_stats CROSS JOIN learner_stats CROSS JOIN teacher_stats`,[sid,y,t]);
+    const overview=result.rows[0];
+    res.json(overview);
   }catch(e){res.status(e.status||500).json({error:e.message});}
 });
 

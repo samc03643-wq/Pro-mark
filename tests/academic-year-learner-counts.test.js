@@ -79,6 +79,7 @@ test('class learner totals use the selected year enrollments',async()=>{
   const countQuery=queries.at(-1);
   assert.deepEqual(countQuery.args,['school-1','year-1']);
   assert.match(countQuery.sql,/e\.academic_year_id=\$2 AND e\.class_id=c\.id/);
+  assert.match(countQuery.sql,/c\.is_active=true OR \(\$2::uuid IS NOT NULL AND EXISTS/);
  }finally{db.query=previous;}
 });
 
@@ -106,41 +107,41 @@ test('Command Centre learner KPI counts enrollments in the selected year',async(
  db.query=async(sql,args=[])=>{
   queries.push({sql,args});
   if(sql.includes('SELECT id FROM academic_years'))return {rows:[{id:'year-1'}]};
-  if(sql.includes('FROM learner_enrollments e'))return {rows:[{n:5,enrollment_records:5}]};
-  return {rows:[{}]};
+  return {rows:[{learners:5,learner_enrollment_records:5,teachers:1}]};
  };
  try{
   const res=response();
   await routeHandler(operationsRouter,'/:schoolId/overview','get')({
    params:{schoolId:'school-1'},query:{academic_year_id:'year-1'},user:{role:'ADMIN'}
   },res);
-  const countQuery=queries.find(query=>query.sql.includes('FROM learner_enrollments e'));
+  const countQuery=queries.find(query=>query.sql.includes('WITH'));
   assert.equal(res.data.learners,5);
   assert.equal(res.data.learner_enrollment_records,5);
-  assert.deepEqual(countQuery.args,['school-1','year-1']);
+  assert.deepEqual(countQuery.args,['school-1','year-1',null]);
+  assert.equal(queries.filter(query=>query.sql.includes('WITH')).length,1);
   assert.match(countQuery.sql,/upper\(COALESCE\(e\.status,'ACTIVE'\)\) IN \('ACTIVE','COMPLETED'\)/);
+  assert.match(countQuery.sql,/term_id=\$3 OR term_id IS NULL/);
  }finally{db.query=previous;}
 });
 
-test('Command Centre staff KPI counts teachers assigned in the selected period',async()=>{
+test('Command Centre staff KPI counts registered teachers independently of assignments',async()=>{
  const previous=db.query,queries=[];
  db.query=async(sql,args=[])=>{
   queries.push({sql,args});
   if(sql.includes('SELECT id FROM academic_years'))return {rows:[{id:'year-1'}]};
   if(sql.includes('SELECT id FROM terms'))return {rows:[{id:'term-1'}]};
-  if(sql.includes('count(DISTINCT t.id)'))return {rows:[{n:3}]};
-  return {rows:[{}]};
+  return {rows:[{teachers:1}]};
  };
  try{
   const res=response();
   await routeHandler(operationsRouter,'/:schoolId/overview','get')({
    params:{schoolId:'school-1'},query:{academic_year_id:'year-1',term_id:'term-1'},user:{role:'ADMIN'}
   },res);
-  const staffQuery=queries.find(query=>query.sql.includes('count(DISTINCT t.id)'));
-  assert.equal(res.data.teachers,3);
+  const staffQuery=queries.find(query=>query.sql.includes('WITH'));
+  assert.equal(res.data.teachers,1);
   assert.deepEqual(staffQuery.args,['school-1','year-1','term-1']);
-  assert.match(staffQuery.sql,/tsa\.academic_year_id=\$2/);
-  assert.match(staffQuery.sql,/cta\.academic_year_id=\$2/);
+  assert.match(staffQuery.sql,/FROM teachers\s+WHERE school_id=\$1 AND COALESCE\(is_active,true\)=true/);
+  assert.doesNotMatch(staffQuery.sql,/teacher_subject_assignments|class_teacher_assignments/);
  }finally{db.query=previous;}
 });
 
@@ -163,11 +164,12 @@ test('Command Centre finance dashboard filters charges and payments by the selec
   assert.ok(periodQueries.every(query=>query.args.includes('term-1')));
   const paymentQuery=periodQueries.find(query=>query.sql.includes('SELECT amount,payment_date,status'));
   assert.match(paymentQuery.sql,/status='CONFIRMED'/);
+  assert.match(paymentQuery.sql,/term_id=\$3 OR term_id IS NULL/);
   assert.match(paymentQuery.sql,/school_fee_payment_reversals/);
   const overdueQuery=periodQueries.find(query=>query.sql.includes('WITH due_charges AS'));
   assert.ok(overdueQuery);
   assert.match(overdueQuery.sql,/ch\.academic_year_id=\$2/);
-  assert.match(overdueQuery.sql,/ch\.term_id=\$3/);
+  assert.match(overdueQuery.sql,/ch\.term_id=\$3 OR ch\.term_id IS NULL/);
   assert.match(overdueQuery.sql,/JOIN school_fee_payment_allocations a ON a\.charge_id=ch\.id/);
   assert.doesNotMatch(overdueQuery.sql,/WHERE a\.school_id=\$1\s+GROUP BY a\.charge_id/);
  }finally{db.query=previous;}
