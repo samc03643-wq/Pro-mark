@@ -135,6 +135,60 @@ test('notifications cannot be sent before explicit release', async () => {
   }
 });
 
+test('a staged learner can be manually sent to a consent-confirmed number', async () => {
+  const originalQuery = db.query;
+  const originalFetch = global.fetch;
+  const originalProvider = process.env.SMS_PROVIDER;
+  const originalApiKey = process.env.SMS_TOPMEDIA_API_KEY;
+  const calls = [];
+  process.env.SMS_PROVIDER = 'TOPMEDIA';
+  process.env.SMS_TOPMEDIA_API_KEY = 'test-key';
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() { return { success: true, message_id: 'provider-message-1' }; }
+  });
+  db.query = async (sql) => {
+    const normalized = sql.replace(/\s+/g, ' ').trim();
+    calls.push(normalized);
+    const schema = schemaResult(sql);
+    if (schema) return schema;
+    if (sql.includes('SELECT * FROM result_publications')) {
+      return { rows: [{ id: 'publication-1', status: 'STAGED', academic_year_id: 'year-1', term_id: 'term-1' }] };
+    }
+    if (sql.includes('SELECT id,learner_id,result_snapshot FROM result_publication_records')) {
+      return { rows: [{ id: 'record-1', learner_id: 'learner-1', result_snapshot: { learner_name: 'Faith Achieng', overall_average: 58.75, term_name: 'Term 1' } }] };
+    }
+    if (sql.includes('SELECT pg.phone FROM communication_messages')) return { rows: [] };
+    if (sql.includes('INSERT INTO communication_messages')) return { rows: [{ id: 'message-1' }] };
+    if (sql.includes('INSERT INTO communication_message_attempts')) return { rows: [{ id: 'attempt-1', attempt_no: 1 }] };
+    return { rows: [], rowCount: 1 };
+  };
+  try {
+    const res = response();
+    await notificationsHandler({
+      params: { schoolId: 'school-1', publicationId: 'publication-1' },
+      user: { user_id: 'admin-1' },
+      body: {
+        record_id: '123e4567-e89b-42d3-a456-426614174000',
+        recipient_phone: '0712345678',
+        consent_confirmed: true
+      }
+    }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.payload.sent, 1);
+    assert.ok(calls.some(sql => sql.includes('recipient_consent_confirmed')));
+    assert.ok(calls.some(sql => sql.includes('INSERT INTO communication_message_attempts')));
+  } finally {
+    db.query = originalQuery;
+    global.fetch = originalFetch;
+    if (originalProvider === undefined) delete process.env.SMS_PROVIDER;
+    else process.env.SMS_PROVIDER = originalProvider;
+    if (originalApiKey === undefined) delete process.env.SMS_TOPMEDIA_API_KEY;
+    else process.env.SMS_TOPMEDIA_API_KEY = originalApiKey;
+  }
+});
+
 test('legacy direct result-publish routes stop at the controlled-release guard', async () => {
   const res = response();
   await directPublishHandler({ params: { schoolId: 'school-1' } }, res);

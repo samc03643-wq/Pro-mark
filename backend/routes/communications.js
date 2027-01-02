@@ -1388,7 +1388,10 @@ router.post('/:schoolId/result-publications/:publicationId/notifications',school
    'SELECT * FROM result_publications WHERE id=$1 AND school_id=$2',[publicationId,sid]
   )).rows[0];
   if(!publication)return res.status(404).json({error:'Publication not found.'});
-  if(publication.status!=='PUBLISHED')return res.status(409).json({error:publication.status==='STAGED'?'Release this staged publication before sending parent notifications.':'This publication was withdrawn; parent notifications cannot be sent or retried.'});
+  const manualRecipient=req.body?.recipient_phone!==undefined;
+  if(publication.status==='WITHDRAWN')return res.status(409).json({error:'This publication was withdrawn; parent notifications cannot be sent or retried.'});
+  if(publication.status==='STAGED'&&!manualRecipient)return res.status(409).json({error:'Release this staged publication before sending guardian notifications or retrying messages. A manually addressed SMS requires a recipient number and confirmed consent.'});
+  if(!['STAGED','PUBLISHED'].includes(publication.status))return res.status(409).json({error:'This publication is not available for SMS delivery.'});
   const deliveryConfiguration=smsDeliveryConfiguration();
   if(!deliveryConfiguration.configured)
    return res.status(503).json({error:deliveryConfiguration.provider==='INFOBIP'

@@ -2595,17 +2595,17 @@ async function loadManualSmsPublicationOptions(){
  if(!select||!learnerSelect)return;
  const previous=select.value;
  const options=publicationClasses.flatMap(c=>(c.publications||[])
-  .filter(p=>p.status==='PUBLISHED')
+  .filter(p=>p.status==='PUBLISHED'||p.status==='STAGED')
   .map(p=>({publication:p,className:[c.class_name,c.stream].filter(Boolean).join(' · ')})));
  if(!options.length){
-  select.innerHTML='<option value="">No active publications</option>';select.disabled=true;
-  learnerSelect.innerHTML='<option value="">No active publication selected</option>';learnerSelect.disabled=true;
+  select.innerHTML='<option value="">No staged or released publications</option>';select.disabled=true;
+  learnerSelect.innerHTML='<option value="">No publication selected</option>';learnerSelect.disabled=true;
   $('manualSmsSend').disabled=true;
   const hasWithdrawn=publicationClasses.some(c=>(c.publications||[]).some(p=>p.status==='WITHDRAWN'));
-  showManualSmsMessage(hasWithdrawn?'No active publications are available. Withdrawn publications cannot send or retry SMS.':'No active publications are available for this period.');
+  showManualSmsMessage(hasWithdrawn?'No staged or released publications are available. Withdrawn publications cannot send or retry SMS.':'No staged or released publications are available for this period.');
   return;
  }
- select.innerHTML=options.map(({publication:p,className})=>'<option value="'+esc(p.id)+'">'+esc(className)+' · '+esc(p.assessment_name||'Full term results')+' · '+esc(new Date(p.created_at).toLocaleString())+'</option>').join('');
+ select.innerHTML=options.map(({publication:p,className})=>'<option value="'+esc(p.id)+'">'+(p.status==='STAGED'?'Staged · ':'Released · ')+esc(className)+' · '+esc(p.assessment_name||'Full term results')+' · '+esc(new Date(p.created_at).toLocaleString())+'</option>').join('');
  select.disabled=false;
  select.value=options.some(({publication})=>String(publication.id)===previous)?previous:String(options[0].publication.id);
  await loadManualSmsLearners(select.value);
@@ -2635,6 +2635,27 @@ async function loadManualSmsLearners(publicationId){
   select.innerHTML='<option value="">Unable to load learners</option>';
   showManualSmsMessage('Unable to load learners: '+e.message,true);
  }
+}
+async function openManualSmsForLearner(publicationId,recordId){
+ const publicationSelect=$('manualSmsPublication'),learnerSelect=$('manualSmsLearner');
+ if(!publicationSelect||!learnerSelect)return;
+ if(String(publicationSelect.value)!==String(publicationId)){
+  publicationSelect.value=String(publicationId);
+  await loadManualSmsLearners(publicationId);
+ }
+ if(![...learnerSelect.options].some(option=>String(option.value)===String(recordId))){
+  showManualSmsMessage('This learner is not available in the selected publication.',true);
+  return;
+ }
+ learnerSelect.value=String(recordId);
+ const panel=document.querySelector('.publication-manual-panel');
+ panel?.scrollIntoView({behavior:'smooth',block:'center'});
+ $('manualSmsPhone')?.focus({preventScroll:true});
+ const publication=publicationClasses.flatMap(item=>item.publications||[])
+  .find(item=>String(item.id)===String(publicationId));
+ showManualSmsMessage(publication?.status==='STAGED'
+  ?'Staged results can be sent manually before release. Confirm the recipient’s SMS consent before sending.'
+  :'Enter the recipient number and confirm SMS consent before sending.');
 }
 async function loadPublicationHistory(){
  const y=$('pubYear').value,t=$('pubTerm').value,h=$('publicationHistory');
@@ -2677,13 +2698,14 @@ async function loadPublicationDetail(id,classId){
   const blocks=[...classes.entries()].map(([name,rows])=>{
    const counts={SENT:0,FAILED:0,PENDING:0};
    for(const r of rows)for(const m of (byRecord.get(r.id)||[])){if(m.status==='SENT')counts.SENT++;else if(m.status==='FAILED')counts.FAILED++;else if(!['SKIPPED'].includes(m.status))counts.PENDING++;}
-   return '<h4>'+esc(name)+' · '+rows.length+' learner(s) <span class="muted small">SMS: '+counts.SENT+' sent · '+counts.FAILED+' failed · '+counts.PENDING+' pending</span></h4><div class="publication-learners">'+rows.map(r=>'<article class="publication-learner-card"><div class="publication-learner-heading"><div><b>'+esc(r.learner_name)+'</b><span class="muted small">Admission: '+esc(r.admission_no||'—')+'</span></div><span class="muted small">'+esc(r.result_snapshot?.overall_average==null?'—':Number(r.result_snapshot.overall_average).toFixed(2)+'%')+' · '+esc(r.result_snapshot?.overall_grade||'—')+'</span></div><details class="publication-message-preview"><summary>Preview notification</summary><p>'+esc(defaultMessage(r))+'</p></details><div class="publication-guardians">'+statusCell(r)+'</div></article>').join('')+'</div>';
+   return '<h4>'+esc(name)+' · '+rows.length+' learner(s) <span class="muted small">SMS: '+counts.SENT+' sent · '+counts.FAILED+' failed · '+counts.PENDING+' pending</span></h4><div class="publication-learners">'+rows.map(r=>'<article class="publication-learner-card"><div class="publication-learner-heading"><div><b>'+esc(r.learner_name)+'</b><span class="muted small">Admission: '+esc(r.admission_no||'—')+'</span></div><span class="muted small">'+esc(r.result_snapshot?.overall_average==null?'—':Number(r.result_snapshot.overall_average).toFixed(2)+'%')+' · '+esc(r.result_snapshot?.overall_grade||'—')+'</span></div>'+(isStaged||isReleased?'<button type="button" class="btn mini secondary publication-manual-send" data-publication-id="'+esc(d.publication.id)+'" data-record-id="'+esc(r.id)+'">Send this learner to a number</button>':'')+'<details class="publication-message-preview"><summary>Preview notification</summary><p>'+esc(defaultMessage(r))+'</p></details><div class="publication-guardians">'+statusCell(r)+'</div></article>').join('')+'</div>';
   }).join('');
   const releaseButton=isStaged?'<button type="button" class="btn primary publication-release" data-publication-id="'+esc(d.publication.id)+'">Release results to parents</button>':'';
   const sendButton=isReleased?'<button type="button" class="btn primary publication-send" data-publication-id="'+esc(d.publication.id)+'" disabled>Send selected notifications</button>':'';
   const lifecycle=isStaged?'Staged · not visible to parents':isReleased?'Released to parents':'Withdrawn';
-  h.innerHTML='<div class="section-title"><div><h3>'+esc(d.publication.assessment_id?(d.publication.assessment_name||'Assessment results'):'Full term results')+' · '+esc(lifecycle)+'</h3><span class="muted small">'+(isStaged?'Staged ':'Created ')+esc(new Date(d.publication.created_at).toLocaleString())+' · By '+esc(d.publication.created_by_name||'Administrator')+(d.publication.released_at?' · Released '+esc(new Date(d.publication.released_at).toLocaleString()):'')+'</span></div><span>'+records.length+' learner(s) · '+messages.length+' notification(s)</span></div>'+(d.publication.override_reason?'<div class="notice"><b>Incomplete-result override:</b> '+esc(d.publication.override_reason)+'</div>':'')+(isStaged?'<div class="notice">Review the immutable snapshots. Releasing makes these results available to parents; it does not send SMS.</div>':isReleased?'<div class="notice">Select individual eligible guardians below. SMS delivery is separate from results release, and each attempt is recorded.</div>':'<div class="notice">This publication is withdrawn; notifications are disabled.</div>')+'<div class="actions">'+releaseButton+sendButton+'</div>'+(blocks||'<div class="notice">No records found for this publication.</div>');
+  h.innerHTML='<div class="section-title"><div><h3>'+esc(d.publication.assessment_id?(d.publication.assessment_name||'Assessment results'):'Full term results')+' · '+esc(lifecycle)+'</h3><span class="muted small">'+(isStaged?'Staged ':'Created ')+esc(new Date(d.publication.created_at).toLocaleString())+' · By '+esc(d.publication.created_by_name||'Administrator')+(d.publication.released_at?' · Released '+esc(new Date(d.publication.released_at).toLocaleString()):'')+'</span></div><span>'+records.length+' learner(s) · '+messages.length+' notification(s)</span></div>'+(d.publication.override_reason?'<div class="notice"><b>Incomplete-result override:</b> '+esc(d.publication.override_reason)+'</div>':'')+(isStaged?'<div class="notice">Review the immutable snapshots. You may manually send a learner to a number with confirmed consent before release; linked guardian notifications remain unavailable until release.</div>':isReleased?'<div class="notice">Select individual eligible guardians below. SMS delivery is separate from results release, and each attempt is recorded.</div>':'<div class="notice">This publication is withdrawn; notifications are disabled.</div>')+'<div class="actions">'+releaseButton+sendButton+'</div>'+(blocks||'<div class="notice">No records found for this publication.</div>');
   h.onchange=e=>{if(e.target.matches('.publication-recipient-select')){const count=h.querySelectorAll('.publication-recipient-select:checked').length,send=h.querySelector('.publication-send');if(send){send.disabled=!count;send.textContent=count?`Send ${count} selected notification${count===1?'':'s'}`:'Send selected notifications';}}};
+  h.onclick=e=>{const button=e.target.closest('.publication-manual-send');if(button)openManualSmsForLearner(button.dataset.publicationId,button.dataset.recordId);};
  }catch(e){h.innerHTML='<div class="notice" role="alert">Unable to load publication details: '+esc(e.message)+'</div>';}
 }
 async function releasePublication(id){
@@ -2713,7 +2735,12 @@ async function sendPublicationToNumber(){
  const phone=$('manualSmsPhone')?.value||'',consentConfirmed=Boolean($('manualSmsConsent')?.checked);
  const publicationId=$('manualSmsPublication')?.value||'';
  if(!publicationId||!recordId||!phone.trim()||!consentConfirmed){showManualSmsMessage('Select a publication and learner, enter a parent phone number, and confirm SMS consent.',true);return;}
- if(!confirm('Send this learner’s results to '+phone.trim()+'?'))return;
+ const publication=publicationClasses.flatMap(item=>item.publications||[])
+  .find(item=>String(item.id)===String(publicationId));
+ const stagedWarning=publication?.status==='STAGED'
+  ?' This publication is still staged; sending manually will share the results before release.'
+  :'';
+ if(!confirm('Send this learner’s results to '+phone.trim()+'?'+stagedWarning))return;
  setBusy(button,true,'Sending…');
  showManualSmsMessage('Sending the selected learner’s results to the additional number…');
  try{
